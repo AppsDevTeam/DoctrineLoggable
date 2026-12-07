@@ -13,7 +13,9 @@ use ADT\DoctrineLoggable\Serializer\ChangeSetSerializer;
 use ADT\DoctrineLoggable\Tests\Fixtures\Entity\Article;
 use ADT\DoctrineLoggable\Tests\Fixtures\Entity\Attachment;
 use ADT\DoctrineLoggable\Tests\Fixtures\Entity\ArticleStateEnum;
+use ADT\DoctrineLoggable\Tests\Fixtures\Entity\Account;
 use ADT\DoctrineLoggable\Tests\Fixtures\Entity\Author;
+use ADT\DoctrineLoggable\Tests\Fixtures\Entity\Card;
 use ADT\DoctrineLoggable\Tests\Fixtures\Entity\Comment;
 use ADT\DoctrineLoggable\Tests\Fixtures\Entity\Chapter;
 use ADT\DoctrineLoggable\Tests\Fixtures\Entity\Cover;
@@ -397,6 +399,79 @@ final class LoggableListenerTest extends TestCase
 		self::assertNull($properties['author']->getOld());
 		self::assertSame((string) $author->getId(), $properties['author']->getNew()->getId());
 		self::assertSame((string) $tag->getId(), $properties['tags']->getAdded()[0]->getId());
+	}
+
+	/**
+	 * Regrese: a target that changed itself in the same flush (typically created along with the
+	 * entity) used to be logged with the old value equal to the new one.
+	 */
+	public function testCreationLogsNoOldValueEvenForToOneTargetsCreatedAlongside(): void
+	{
+		$member = new Member('franta@example.com');
+		$member->setAccount($account = new Account('franta@example.com'));
+		$member->setLogo($logo = new Logo('franta.png'));
+		$member->setCard($card = new Card('A-1'));
+		$this->em->persist($account);
+		$this->em->persist($logo);
+		$this->em->persist($card);
+		$this->em->persist($member);
+		$this->em->flush();
+
+		$this->em->clear();
+		$changeSet = $this->findChangeLogOf(Member::class)->getChangeSet();
+		self::assertSame(ChangeSet::ACTION_CREATE, $changeSet->getAction());
+
+		$properties = $changeSet->getChangedProperties();
+		foreach (['account' => $account->getId(), 'logo' => $logo->getId(), 'card' => $card->getId()] as $name => $id) {
+			self::assertInstanceOf(ToOne::class, $properties[$name], $name);
+			self::assertNull($properties[$name]->getOld(), $name);
+			self::assertSame((string) $id, $properties[$name]->getNew()->getId(), $name);
+		}
+	}
+
+	public function testCreationLogsNoOldValueForAnExistingToOneTargetChangedInTheSameFlush(): void
+	{
+		$account = new Account('franta@example.com');
+		$this->em->persist($account);
+		$this->em->flush();
+
+		$account->setEmail('frantisek@example.com');
+		$member = new Member('franta@example.com');
+		$member->setAccount($account);
+		$this->em->persist($member);
+		$this->em->flush();
+
+		$this->em->clear();
+		$logged = $this->findChangeLogOf(Member::class)->getChangeSet()->getChangedProperties()['account'];
+
+		self::assertNull($logged->getOld());
+		self::assertSame((string) $account->getId(), $logged->getNew()->getId());
+	}
+
+	public function testSwitchingAToOneToATargetChangedInTheSameFlushKeepsTheOldTarget(): void
+	{
+		$franta = new Account('franta@example.com');
+		$pepa = new Account('pepa@example.com');
+		$member = new Member('franta@example.com');
+		$member->setAccount($franta);
+		$this->em->persist($franta);
+		$this->em->persist($pepa);
+		$this->em->persist($member);
+		$this->em->flush();
+
+		// a fresh request, otherwise the change would be merged into the creation row
+		$this->em->clear();
+		$pepa = $this->em->find(Account::class, $pepa->getId());
+		$pepa->setEmail('josef@example.com');
+		$this->em->find(Member::class, $member->getId())->setAccount($pepa);
+		$this->em->flush();
+
+		$this->em->clear();
+		$logged = $this->findChangeLogOf(Member::class, ChangeSet::ACTION_EDIT)->getChangeSet()->getChangedProperties()['account'];
+
+		self::assertSame((string) $franta->getId(), $logged->getOld()->getId());
+		self::assertSame((string) $pepa->getId(), $logged->getNew()->getId());
+		self::assertSame('josef@example.com', $logged->getChangeSet()->getChangedProperties()['email']->getNew());
 	}
 
 	public function testAnEntityLoggedThroughItsInterfaceIsLogged(): void
@@ -935,5 +1010,16 @@ final class LoggableListenerTest extends TestCase
 	private function reloadFirstChangeLog(): ChangeLog
 	{
 		return EntityManagerFactory::findChangeLogs($this->em)[0];
+	}
+
+	private function findChangeLogOf(string $objectClass, string $action = ChangeSet::ACTION_CREATE): ChangeLog
+	{
+		$logs = array_values(array_filter(
+			EntityManagerFactory::findChangeLogs($this->em),
+			fn (ChangeLog $log) => $log->getObjectClass() === $objectClass && $log->getAction() === $action,
+		));
+		self::assertCount(1, $logs);
+
+		return $logs[0];
 	}
 }

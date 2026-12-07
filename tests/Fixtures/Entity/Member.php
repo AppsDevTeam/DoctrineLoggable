@@ -33,6 +33,18 @@ class Member
 	#[ADA\LoggableProperty]
 	private ?Author $author = null;
 
+	#[ORM\ManyToOne(targetEntity: Account::class)]
+	#[ADA\LoggableProperty]
+	private ?Account $account = null;
+
+	#[ORM\OneToOne(targetEntity: Logo::class)]
+	#[ADA\LoggableProperty]
+	private ?Logo $logo = null;
+
+	#[ORM\OneToOne(targetEntity: Card::class, mappedBy: 'member')]
+	#[ADA\LoggableProperty]
+	private ?Card $card = null;
+
 	/** @var Collection<int, Tag> */
 	#[ORM\ManyToMany(targetEntity: Tag::class)]
 	#[ADA\LoggableProperty]
@@ -62,6 +74,22 @@ class Member
 	public function setAuthor(?Author $author): void
 	{
 		$this->author = $author;
+	}
+
+	public function setAccount(?Account $account): void
+	{
+		$this->account = $account;
+	}
+
+	public function setLogo(?Logo $logo): void
+	{
+		$this->logo = $logo;
+	}
+
+	public function setCard(?Card $card): void
+	{
+		$this->card = $card;
+		$card?->setMember($this);
 	}
 
 	public function addTag(Tag $tag): void

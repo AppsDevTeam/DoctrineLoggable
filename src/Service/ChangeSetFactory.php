@@ -653,17 +653,18 @@ class ChangeSetFactory
 		$oneToOneAnnotation = $this->reader->getPropertyAttribute($property, OneToOne::class);
 
 		$relatedEntity = $this->em->getClassMetadata(EntityClass::of($entity))->getFieldValue($entity, $property->name);
-		$newIdentification = $oldIdentification = $this->createIdentification($relatedEntity);
+		$newIdentification = $this->createIdentification($relatedEntity);
+		// an entity being created had nothing before; the same identification on both sides
+		// would read as "the target stayed, only its own properties changed"
+		$oldIdentification = $this->uow->isScheduledForInsert($entity) ? null : $newIdentification;
 
 		// owning side (ManyToOne is always owning side, OneToOne only if inversedBy is set (or nothing set - unidirectional)
 		if ($manyToOneAnnotation || ($oneToOneAnnotation && $oneToOneAnnotation->mappedBy === NULL)) {
 			$changeSet = $this->getChangeSet($relatedEntity);
-			if (!$changeSet || !$changeSet->isChanged()) {
-				$uowEntityChangeSet = $this->uow->getEntityChangeSet($entity);
-				if (isset($uowEntityChangeSet[$property->getName()])) {
-					$propertyChangeSet = $uowEntityChangeSet[$property->getName()];
-					$oldIdentification = $this->createIdentification($propertyChangeSet[0]);
-				}
+			// the old target comes from the unit of work even when the new one changed itself too
+			$uowEntityChangeSet = $this->uow->getEntityChangeSet($entity);
+			if (isset($uowEntityChangeSet[$property->getName()])) {
+				$oldIdentification = $this->createIdentification($uowEntityChangeSet[$property->getName()][0]);
 			}
 
 			// inversed side - its OneToOne with mappedBy annotation
